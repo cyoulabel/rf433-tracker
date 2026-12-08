@@ -1,0 +1,10 @@
+configuration:
+  topics:
+    name: Topics MQTT
+    description: Topics que se escuchan. El valor por defecto sirve para OpenMQTTGateway con base "home/".
+  retention_days:
+    name: Días de historial
+    description: Los mensajes más antiguos se borran. Los dispositivos se conservan.
+  new_device_topic:
+    name: Topic de aviso
+    description: Aquí se publica un mensaje cuando aparece un dispositivo nuevo.

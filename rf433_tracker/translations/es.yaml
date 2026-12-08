@@ -8,3 +8,6 @@ configuration:
   new_device_topic:
     name: Topic de aviso
     description: Aquí se publica un mensaje cuando aparece un dispositivo nuevo.
+  seen_topic:
+    name: Topic de dispositivos con nombre
+    description: Aquí se publica cada vez que se recibe un dispositivo al que le pusiste nombre.

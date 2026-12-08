@@ -22,6 +22,7 @@ input,button,a.btn{font:inherit;color:var(--tx);background:var(--card);border:1p
 .card .acts{display:flex;gap:6px;margin-top:8px}
 .card button{padding:3px 8px;font-size:12px}
 .new{background:var(--ac);color:#fff;border-radius:6px;font-size:11px;padding:1px 6px;margin-left:6px}
+.doubt{border:1px solid var(--ln);color:var(--mu);border-radius:6px;font-size:11px;padding:1px 6px;margin-left:6px}
 .data{font:12px ui-monospace,monospace;margin-top:6px;word-break:break-word}
 .log{background:var(--card);border:1px solid var(--ln);border-radius:10px;max-height:420px;overflow:auto}
 .row{padding:6px 10px;border-bottom:1px solid var(--ln);font:12px ui-monospace,monospace;word-break:break-all}
@@ -48,19 +49,21 @@ input,button,a.btn{font:inherit;color:var(--tx);background:var(--card);border:1p
 <script>
 const $ = id => document.getElementById(id);
 let sel = "", showHidden = false, last = null, since = 0;
-const CODES = {code:"código", cmd:"comando", command:"comando", button:"botón", data:"datos", value:"valor", state:"estado", event:"evento", tristate:"tri-state", raw:"crudo"};
+const CODES = {code:"código", cmd:"comando", command:"comando", button:"botón", data:"datos", value:"valor", state:"estado", event:"evento", tristate:"tri-state", raw:"crudo", encrypted:"cifrado", button_code:"código de botón", button_str:"botón", sequence:"secuencia", serial:"serie"};
 const NAMES = {temperature_C:["temperatura"," °C"], temperature_F:["temperatura"," °F"], humidity:["humedad"," %"], wind_avg_km_h:["viento"," km/h"], wind_avg_mi_h:["viento"," mph"], wind_dir_deg:["dirección del viento","°"], rain_mm:["lluvia acumulada"," mm"], rain_in:["lluvia acumulada"," in"], battery_ok:["batería",""], pressure_kPa:["presión"," kPa"], pressure_PSI:["presión"," PSI"], uv:["índice UV",""], light_lux:["luz"," lux"], length:["longitud"," bits"], delay:["pulso"," µs"], moving:["movimiento",""]};
-const SKIP = ["model","id","channel","rssi","protocol","duration","mic"];
+const SKIP = ["model","id","channel","rssi","protocol","duration","mic","message_type","sequence_num"];
 const parse = t => { try{ const o = JSON.parse(t); return o && typeof o==="object" ? o : {valor:o}; }catch(e){ return {raw:t}; } };
 const str = v => typeof v==="object" ? JSON.stringify(v) : String(v);
 function codes(data){
-  return Object.entries(data).filter(([k])=>k in CODES).map(([k,v]) => {
+  return Object.entries(data).filter(([k,v])=>k in CODES && v!=="").map(([k,v]) => {
     const hex = Number.isSafeInteger(v) && v > 9 ? ` (0x${v.toString(16).toUpperCase()})` : "";
     return el("span", `${CODES[k]}: ${str(v)}${hex}`, "code");
   });
 }
 function readable(data){
   return Object.entries(data).filter(([k])=>!SKIP.includes(k) && !(k in CODES)).map(([k,v]) => {
+    // time_ms: milisegundos desde la medianoche.
+    if(k==="time_ms" && v>=0 && v<86400000) return "hora: " + new Date(v).toISOString().slice(11,19);
     if(k==="battery_ok") return "batería: " + (v ? "bien" : "baja");
     const n = NAMES[k]; return n ? `${n[0]}: ${str(v)}${n[1]}` : `${k}: ${str(v)}`;
   }).join(" · ").slice(0,300);
@@ -83,6 +86,9 @@ function render(){
   }
   const q = $("q").value.toLowerCase();
   const list = devices.filter(d => (showHidden || !d.hidden) && (label(d)+d.model+d.dev_id).toLowerCase().includes(q));
+  // Lo visto una sola vez y sin nombre va al final: suele ser ruido.
+  const doubtful = d => d.count < 2 && !d.name;
+  list.sort((a,b) => doubtful(a) - doubtful(b));
   $("dtitle").textContent = `Dispositivos (${list.length})`;
   const box = $("devs"); box.replaceChildren();
   if(!list.length) box.append(el("div","Todavía no se ha recibido nada.","mu"));
@@ -90,6 +96,7 @@ function render(){
     const c = el("div", null, "card" + (d.key===sel ? " sel" : "") + (d.hidden ? " hid" : ""));
     c.append(el("b", label(d)));
     if(now - d.first_seen < 86400) c.append(el("span","nuevo","new"));
+    if(doubtful(d)) c.append(el("span","dudoso: 1 sola vez","doubt"));
     c.append(el("div", `${d.model} · id ${d.dev_id || "—"}` + (d.channel ? ` · canal ${d.channel}` : ""), "mu"));
     const every = d.count > 1 ? ` · cada ~${ago((d.last_seen - d.first_seen)/(d.count-1))}` : "";
     c.append(el("div", `hace ${ago(now - d.last_seen)} · ${d.count} veces${every}` + (d.rssi!=null ? ` · ${d.rssi} dBm` : ""), "mu"));

@@ -1,5 +1,5 @@
 name: "Rastreador 433 MHz"
-version: "1.1.0"
+version: "1.2.1"
 slug: rf433_tracker
 description: "Registra todo lo que recibe la LilyGO 433 MHz (OpenMQTTGateway)"
 arch:
@@ -24,8 +24,10 @@ options:
     - "+/+/LWT"
   retention_days: 30
   new_device_topic: "rf433_tracker/nuevo"
+  seen_topic: "rf433_tracker/visto"
 schema:
   topics:
     - str
   retention_days: int(1,365)
   new_device_topic: str
+  seen_topic: str

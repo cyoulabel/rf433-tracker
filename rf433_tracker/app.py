@@ -30,6 +30,7 @@ def load_options():
 OPTS = load_options()
 RETENTION = int(OPTS.get("retention_days", 30))
 NEW_TOPIC = OPTS.get("new_device_topic", "rf433_tracker/nuevo")
+SEEN_TOPIC = OPTS.get("seen_topic", "rf433_tracker/visto")
 TOPICS = OPTS.get("topics") or [f"+/+/{p}/#" for p in RF_PARTS] + ["+/+/SYStoMQTT", "+/+/LWT"]
 
 lock = threading.Lock()
@@ -74,7 +75,7 @@ def update_gateway(name, online=None, info=None):
 
 
 def handle(topic, raw, retained=False):
-    """Procesa un mensaje MQTT. Devuelve el aviso si es un dispositivo nuevo."""
+    """Procesa un mensaje MQTT. Devuelve la lista de avisos (topic, datos) a publicar."""
     parts = topic.split("/")
     text = raw.decode("utf-8", "replace")[:4000]
     with lock, db:
@@ -100,7 +101,7 @@ def handle(topic, raw, retained=False):
         gateway = parts[idx - 1] if idx else ""
         key, model, dev_id, channel = identify(parts, idx, data)
         now = time.time()
-        row = db.execute("SELECT last_data FROM devices WHERE key=?", (key,)).fetchone()
+        row = db.execute("SELECT last_data, name FROM devices WHERE key=?", (key,)).fetchone()
         new = row is None
         # Se combinan los campos: estaciones como la 5n1 alternan tipos de mensaje.
         merged = json.loads(row["last_data"]) if row else {}
@@ -114,8 +115,11 @@ def handle(topic, raw, retained=False):
                     json.dumps(merged, ensure_ascii=False), key))
         db.execute("INSERT INTO messages(ts, key, gateway, topic, payload) VALUES(?,?,?,?,?)",
                    (now, key, gateway, topic, text))
+    info = {"modelo": model, "id": dev_id, "canal": channel, "rssi": data.get("rssi")}
     if new:
-        return {"modelo": model, "id": dev_id, "canal": channel, "rssi": data.get("rssi"), "datos": data}
+        return [(NEW_TOPIC, dict(info, datos=data))]
+    if row["name"]:
+        return [(SEEN_TOPIC, dict(info, nombre=row["name"], datos=data))]
     return None
 
 
@@ -143,9 +147,9 @@ def on_disconnect(client, *args):
 
 def on_message(client, userdata, msg):
     try:
-        notice = handle(msg.topic, msg.payload, msg.retain)
-        if notice and NEW_TOPIC:
-            client.publish(NEW_TOPIC, json.dumps(notice, ensure_ascii=False))
+        for topic, notice in handle(msg.topic, msg.payload, msg.retain) or []:
+            if topic:
+                client.publish(topic, json.dumps(notice, ensure_ascii=False))
     except Exception as e:  # un mensaje raro no debe tumbar la app
         print(f"Error en {msg.topic}: {e!r}")
 

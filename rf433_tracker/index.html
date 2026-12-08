@@ -23,12 +23,16 @@ input,button,a.btn{font:inherit;color:var(--tx);background:var(--card);border:1p
 .card button{padding:3px 8px;font-size:12px}
 .new{background:var(--ac);color:#fff;border-radius:6px;font-size:11px;padding:1px 6px;margin-left:6px}
 .doubt{border:1px solid var(--ln);color:var(--mu);border-radius:6px;font-size:11px;padding:1px 6px;margin-left:6px}
+.cat{margin-top:4px;font-size:13px;font-weight:600;color:var(--ac)}
+.new,.doubt{white-space:nowrap;display:inline-block}
+.noise{border-color:var(--no);color:var(--no)}
+select{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--ln);border-radius:8px;padding:6px 10px}
 .data{font:12px ui-monospace,monospace;margin-top:6px;word-break:break-word}
 .log{background:var(--card);border:1px solid var(--ln);border-radius:10px;max-height:420px;overflow:auto}
 .row{padding:6px 10px;border-bottom:1px solid var(--ln);font:12px ui-monospace,monospace;word-break:break-all}
 .row span{color:var(--ac);margin-right:8px}
 .code{display:inline-block;background:var(--ac);color:#fff;border-radius:6px;padding:2px 8px;margin:6px 6px 0 0;font:13px ui-monospace,monospace;word-break:break-all}
-.row .code{margin:0 6px 0 0;font-size:12px}
+.row .code{margin:0 6px 0 0;font-size:12px;color:#fff}
 .row .raw{color:var(--mu);display:block}
 .ok{color:var(--ok)}.no{color:var(--no)}
 </style>
@@ -37,6 +41,7 @@ input,button,a.btn{font:inherit;color:var(--tx);background:var(--card);border:1p
 <header>
   <h1>Rastreador 433 MHz</h1>
   <input id="q" placeholder="Buscar nombre, modelo, id…">
+  <select id="cat"><option value="">Todas las categorías</option></select>
   <button id="learn">Identificar botón</button>
   <button id="hid">Ver ocultos</button>
   <a class="btn" href="export.csv" download>Exportar CSV</a>
@@ -54,6 +59,27 @@ const NAMES = {temperature_C:["temperatura"," °C"], temperature_F:["temperatura
 const SKIP = ["model","id","channel","rssi","protocol","duration","mic","message_type","sequence_num"];
 const parse = t => { try{ const o = JSON.parse(t); return o && typeof o==="object" ? o : {valor:o}; }catch(e){ return {raw:t}; } };
 const str = v => typeof v==="object" ? JSON.stringify(v) : String(v);
+// La categoría se deduce del nombre del decodificador. Gana la primera regla que coincide.
+const RULES = [
+  [/tpms|schrader|steelmate|jansite/i, "Presión de llantas", "Sensor dentro de la llanta de un vehículo"],
+  [/5wy|car.?(key|remote)|keyless/i, "Llave de auto", "Abre o cierra los seguros de un vehículo"],
+  [/hcs[23]|keeloq|faac/i, "Control de código variable", "Control de portón, cochera o alarma"],
+  [/doorbell|chime/i, "Timbre", "Avisa cuando alguien toca"],
+  [/security|door|window|contact|motion|pir\b|smoke|interlogix/i, "Sensor de seguridad", "Puerta, ventana, movimiento o humo"],
+  [/remote|ev1527|sc226|ht680|nexa|button|cardin/i, "Control remoto", "Manda órdenes a un aparato"],
+  [/rain/i, "Pluviómetro", "Mide la lluvia acumulada"],
+  [/5n1|7n1|3n1|weather|wh1\d{3}|bresser/i, "Estación meteorológica", "Mide clima: temperatura, viento o lluvia"],
+  [/609|606|xc0?324|temp|thermo|acurite|prologue|nexus|lacrosse|oregon|ambient|rubicson|inkbird/i, "Temperatura y humedad", "Sensor de ambiente"],
+];
+function category(d){
+  if(d.key.startsWith("433toMQTT|")) return ["Control o sensor genérico", "Manda un código fijo"];
+  const r = RULES.find(r => r[0].test(d.model));
+  return r ? [r[1], r[2]] : ["Sin clasificar", "Modelo no reconocido por la app"];
+}
+function impossible(data){
+  const t = data.temperature_C;
+  return (typeof t==="number" && (t < -40 || t > 70)) || data.humidity > 100 || /^0+$/.test(data.encrypted || "");
+}
 function codes(data){
   return Object.entries(data).filter(([k,v])=>k in CODES && v!=="").map(([k,v]) => {
     const hex = Number.isSafeInteger(v) && v > 9 ? ` (0x${v.toString(16).toUpperCase()})` : "";
@@ -85,9 +111,16 @@ function render(){
     st.append(el("span", `   ·   ${g.name}: ${g.online || "?"}` + (info.mhz ? ` · ${info.mhz} MHz` : "") + (info.rssi ? ` · WiFi ${info.rssi} dBm` : ""), g.online==="offline" ? "no" : ""));
   }
   const q = $("q").value.toLowerCase();
-  const list = devices.filter(d => (showHidden || !d.hidden) && (label(d)+d.model+d.dev_id).toLowerCase().includes(q));
+  const pick = $("cat"), chosen = pick.value;
+  const cats = [...new Set(devices.map(d => category(d)[0]))].sort();
+  if(document.activeElement !== pick){
+    pick.replaceChildren(new Option("Todas las categorías",""), ...cats.map(c => new Option(c,c)));
+    pick.value = chosen;
+  }
+  const list = devices.filter(d => (showHidden || !d.hidden) && (!chosen || category(d)[0]===chosen) && (label(d)+d.model+d.dev_id+category(d)[0]).toLowerCase().includes(q));
   // Lo visto una sola vez y sin nombre va al final: suele ser ruido.
-  const doubtful = d => d.count < 2 && !d.name;
+  const noisy = d => !d.name && impossible(parse(d.last_data));
+  const doubtful = d => !d.name && (d.count < 2 || noisy(d));
   list.sort((a,b) => doubtful(a) - doubtful(b));
   $("dtitle").textContent = `Dispositivos (${list.length})`;
   const box = $("devs"); box.replaceChildren();
@@ -96,7 +129,10 @@ function render(){
     const c = el("div", null, "card" + (d.key===sel ? " sel" : "") + (d.hidden ? " hid" : ""));
     c.append(el("b", label(d)));
     if(now - d.first_seen < 86400) c.append(el("span","nuevo","new"));
-    if(doubtful(d)) c.append(el("span","dudoso: 1 sola vez","doubt"));
+    if(noisy(d)) c.append(el("span","probable ruido","doubt noise"));
+    else if(doubtful(d)) c.append(el("span","dudoso: 1 sola vez","doubt"));
+    const [cat, what] = category(d);
+    c.append(el("div", cat, "cat"), el("div", what, "mu"));
     c.append(el("div", `${d.model} · id ${d.dev_id || "—"}` + (d.channel ? ` · canal ${d.channel}` : ""), "mu"));
     const every = d.count > 1 ? ` · cada ~${ago((d.last_seen - d.first_seen)/(d.count-1))}` : "";
     c.append(el("div", `hace ${ago(now - d.last_seen)} · ${d.count} veces${every}` + (d.rssi!=null ? ` · ${d.rssi} dBm` : ""), "mu"));
@@ -130,6 +166,7 @@ async function load(){
   if(!(document.activeElement && document.activeElement.closest(".acts") && document.activeElement.tagName==="INPUT")) render();
 }
 $("q").oninput = render;
+$("cat").onchange = () => { $("cat").blur(); render(); };
 $("hid").onclick = () => { showHidden = !showHidden; $("hid").textContent = showHidden ? "No ver ocultos" : "Ver ocultos"; render(); };
 $("learn").onclick = () => { since = since ? 0 : (last ? last.now : Date.now()/1000); sel = ""; $("learn").textContent = since ? "Terminar identificación" : "Identificar botón"; load(); };
 load(); setInterval(load, 2000);
